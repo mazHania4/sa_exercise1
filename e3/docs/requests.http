@@ -1,0 +1,142 @@
+### Smoke test de la API (IntelliJ HTTP Client / VS Code REST Client)
+### Ejecutar en orden desde la 1 (carné y código se generan únicos en cada ejecución).
+### Requiere la API en http://localhost:8080
+@host = http://localhost:8080
+
+### 1. Registrar estudiante -> 201
+< {% client.global.set("carne", "C" + Date.now()); client.global.set("codigo", "K" + Date.now()); client.global.set("carne2", "D" + Date.now()); %}
+POST {{host}}/api/students
+Content-Type: application/json
+
+{ "carne": "{{carne}}", "nombre": "Ana López", "correo": "ana@example.edu" }
+
+> {% client.global.set("studentId", response.body.id); %}
+
+### 2. Carné duplicado -> 409 STUDENT_CARNE_DUPLICATED
+POST {{host}}/api/students
+Content-Type: application/json
+
+{ "carne": "{{carne}}", "nombre": "Ana López", "correo": "ana@example.edu" }
+
+### 3. Estudiante inválido -> 400 VALIDATION_ERROR (carne vacío, correo mal formado)
+POST {{host}}/api/students
+Content-Type: application/json
+
+{ "carne": "", "nombre": "Ana", "correo": "no-es-correo" }
+
+### 4. Registrar curso (cupo 1) -> 201
+POST {{host}}/api/courses
+Content-Type: application/json
+
+{ "codigo": "{{codigo}}", "nombre": "Matemática I", "cupo": 1 }
+
+> {% client.global.set("courseId", response.body.id); %}
+
+### 5. Código duplicado -> 409 COURSE_CODE_DUPLICATED
+POST {{host}}/api/courses
+Content-Type: application/json
+
+{ "codigo": "{{codigo}}", "nombre": "Matemática I", "cupo": 1 }
+
+### 6. Cupo cero -> 400 VALIDATION_ERROR
+POST {{host}}/api/courses
+Content-Type: application/json
+
+{ "codigo": "FIS101", "nombre": "Física I", "cupo": 0 }
+
+### 7. Asignar curso -> 201
+POST {{host}}/api/students/{{studentId}}/courses
+Content-Type: application/json
+
+{ "courseId": {{courseId}} }
+
+### 8. Curso repetido -> 409 COURSE_ALREADY_ASSIGNED
+POST {{host}}/api/students/{{studentId}}/courses
+Content-Type: application/json
+
+{ "courseId": {{courseId}} }
+
+### 9. Sin cupo: crear 2.º estudiante y asignarle el curso lleno -> 409 COURSE_FULL
+POST {{host}}/api/students
+Content-Type: application/json
+
+{ "carne": "{{carne2}}", "nombre": "Luis Pérez", "correo": "luis@example.edu" }
+
+> {% client.global.set("student2Id", response.body.id); %}
+
+###
+POST {{host}}/api/students/{{student2Id}}/courses
+Content-Type: application/json
+
+{ "courseId": {{courseId}} }
+
+### 10. Estudiante inexistente -> 404 STUDENT_NOT_FOUND
+POST {{host}}/api/students/999999/courses
+Content-Type: application/json
+
+{ "courseId": {{courseId}} }
+
+### 11. Curso inexistente -> 404 COURSE_NOT_FOUND
+POST {{host}}/api/students/{{studentId}}/courses
+Content-Type: application/json
+
+{ "courseId": 999999 }
+
+### 12. Falta courseId -> 400 VALIDATION_ERROR
+POST {{host}}/api/students/{{studentId}}/courses
+Content-Type: application/json
+
+{}
+
+### 13. Cursos del estudiante -> 200 (1 curso)
+GET {{host}}/api/students/{{studentId}}/courses
+
+### 14. Estudiante sin cursos -> 200 (lista vacía)
+GET {{host}}/api/students/{{student2Id}}/courses
+
+### 15. Estudiante inexistente -> 404 STUDENT_NOT_FOUND
+GET {{host}}/api/students/999999/courses
+
+### 16. Id no numérico -> 400 INVALID_PARAMETER
+GET {{host}}/api/students/abc/courses
+
+### ---- Estudiantes de un curso (GET /api/courses/{code}/students) ----
+
+### 17. Crear segundo curso con cupo amplio
+< {% client.global.set("codigo2", "CS" + Date.now()); %}
+POST {{host}}/api/courses
+Content-Type: application/json
+
+{ "codigo": "{{codigo2}}", "nombre": "Ciencias", "cupo": 10 }
+
+> {% client.global.set("course2Id", response.body.id); %}
+
+### 18. Asignar ambos estudiantes al segundo curso
+POST {{host}}/api/students/{{studentId}}/courses
+Content-Type: application/json
+
+{ "courseId": {{course2Id}} }
+
+###
+POST {{host}}/api/students/{{student2Id}}/courses
+Content-Type: application/json
+
+{ "courseId": {{course2Id}} }
+
+### 19. Listar estudiantes del curso -> 200 (2 estudiantes)
+GET {{host}}/api/courses/{{codigo2}}/students?from=2000-01-01T00:00:00Z&to=2099-12-31T23:59:59Z
+
+### 20. Rango que no captura nada -> 200 (lista vacía)
+GET {{host}}/api/courses/{{codigo2}}/students?from=1990-01-01T00:00:00Z&to=1990-01-02T00:00:00Z
+
+### 21. Curso inexistente -> 404 COURSE_NOT_FOUND
+GET {{host}}/api/courses/NOEXISTE/students?from=2000-01-01T00:00:00Z&to=2099-12-31T23:59:59Z
+
+### 22. from >= to -> 400 INVALID_DATE_RANGE
+GET {{host}}/api/courses/{{codigo2}}/students?from=2026-06-01T00:00:00Z&to=2026-01-01T00:00:00Z
+
+### 23. Parámetro faltante -> 400 MISSING_PARAMETER
+GET {{host}}/api/courses/{{codigo2}}/students?from=2026-01-01T00:00:00Z
+
+### 24. Fecha mal formada -> 400 INVALID_PARAMETER
+GET {{host}}/api/courses/{{codigo2}}/students?from=not-a-date&to=2099-12-31T23:59:59Z

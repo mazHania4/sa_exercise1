@@ -1,0 +1,333 @@
+openapi: 3.0.3
+info:
+  title: API de inscripción académica
+  version: 0.2.0
+  description: |
+    Registro de estudiantes y cursos, y asignación de cursos a estudiantes.
+
+    Todas las respuestas de error usan Problem Details (RFC 9457,
+    `application/problem+json`) con las extensiones `code` (estable) y, en errores
+    de validación, `errors` (campo y mensaje).
+servers:
+  - url: http://localhost:8080
+tags:
+  - name: Students
+  - name: Courses
+  - name: Enrollments
+paths:
+  /api/students:
+    post:
+      tags: [Students]
+      operationId: registerStudent
+      summary: Registrar estudiante
+      description: El carné es único.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegisterStudentRequest' }
+            example: { carne: "202400123", nombre: "Ana López", correo: "ana@example.edu" }
+      responses:
+        '201':
+          description: Estudiante registrado.
+          headers:
+            Location:
+              description: URI del estudiante creado.
+              schema: { type: string, example: /api/students/1 }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StudentResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409':
+          description: Ya existe un estudiante con ese carné (`STUDENT_CARNE_DUPLICATED`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+              example:
+                type: "urn:cunoc:problem:business-rule-violation"
+                title: Regla de negocio violada
+                status: 409
+                detail: "Ya existe un estudiante con el carné '202400123'."
+                instance: /api/students
+                code: STUDENT_CARNE_DUPLICATED
+        '500': { $ref: '#/components/responses/InternalError' }
+  /api/courses:
+    post:
+      tags: [Courses]
+      operationId: registerCourse
+      summary: Registrar curso
+      description: El código es único y el cupo es mayor que cero.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegisterCourseRequest' }
+            example: { codigo: "MAT101", nombre: "Matemática I", cupo: 30 }
+      responses:
+        '201':
+          description: Curso registrado.
+          headers:
+            Location:
+              description: URI del curso creado.
+              schema: { type: string, example: /api/courses/1 }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CourseResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409':
+          description: Ya existe un curso con ese código (`COURSE_CODE_DUPLICATED`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /api/students/{id}/courses:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Identificador del estudiante.
+        schema: { type: integer, format: int64, minimum: 1 }
+    post:
+      tags: [Enrollments]
+      operationId: assignCourse
+      summary: Asignar curso a un estudiante
+      description: |
+        El estudiante y el curso deben existir, el curso no puede estar repetido
+        para el estudiante y debe haber cupo disponible.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AssignCourseRequest' }
+            example: { courseId: 1 }
+      responses:
+        '201':
+          description: Curso asignado.
+          headers:
+            Location:
+              description: URI de la colección de cursos del estudiante.
+              schema: { type: string, example: /api/students/1/courses }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AssignCourseResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404':
+          description: El estudiante (`STUDENT_NOT_FOUND`) o el curso (`COURSE_NOT_FOUND`) no existe.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+              example:
+                type: "urn:cunoc:problem:not-found"
+                title: Recurso no encontrado
+                status: 404
+                detail: No existe el curso con id 99.
+                instance: /api/students/1/courses
+                code: COURSE_NOT_FOUND
+        '409':
+          description: |
+            Regla de negocio violada: el curso ya está asignado al estudiante
+            (`COURSE_ALREADY_ASSIGNED`) o no hay cupo (`COURSE_FULL`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+              example:
+                type: "urn:cunoc:problem:business-rule-violation"
+                title: Regla de negocio violada
+                status: 409
+                detail: "El curso 1 no tiene cupo disponible (cupo total: 30)."
+                instance: /api/students/1/courses
+                code: COURSE_FULL
+        '500': { $ref: '#/components/responses/InternalError' }
+    get:
+      tags: [Enrollments]
+      operationId: listStudentCourses
+      summary: Cursos del estudiante
+      description: El estudiante debe existir.
+      responses:
+        '200':
+          description: Cursos asignados al estudiante, ordenados por código (lista vacía si no tiene).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StudentCoursesResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404':
+          description: El estudiante no existe (`STUDENT_NOT_FOUND`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /api/courses/{code}/students:
+    parameters:
+      - name: code
+        in: path
+        required: true
+        description: Código del curso.
+        schema: { type: string }
+      - name: from
+        in: query
+        required: true
+        description: Inicio del rango (inclusive), ISO 8601 con zona horaria.
+        schema: { type: string, format: date-time, example: "2026-01-01T00:00:00Z" }
+      - name: to
+        in: query
+        required: true
+        description: Fin del rango (inclusive), ISO 8601 con zona horaria.
+        schema: { type: string, format: date-time, example: "2026-12-31T23:59:59Z" }
+    get:
+      tags: [Courses]
+      operationId: listCourseStudents
+      summary: Listar estudiantes inscritos en un curso en un rango de fechas
+      description: |
+        Devuelve los estudiantes inscritos en el curso cuya fecha de inscripción
+        está entre `from` y `to` (ambos inclusive), ordenados por `enrolledAt` y luego por `studentId`.
+        `from` debe ser anterior a `to`.
+      responses:
+        '200':
+          description: Lista de estudiantes (vacía si no hay coincidencias).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CourseStudentsResponse' }
+        '400':
+          description: |
+            `VALIDATION_ERROR`, `INVALID_PARAMETER` (fecha mal formada),
+            `MISSING_PARAMETER` (parámetro ausente) o `INVALID_DATE_RANGE` (`from >= to`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '404':
+          description: El curso no existe (`COURSE_NOT_FOUND`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '500': { $ref: '#/components/responses/InternalError' }
+components:
+  responses:
+    BadRequest:
+      description: |
+        Entrada inválida: `VALIDATION_ERROR` (con `errors`), `MALFORMED_REQUEST`
+        (JSON ilegible o tipos incorrectos) o `INVALID_PARAMETER` (parámetro de ruta inválido).
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example:
+            type: "urn:cunoc:problem:validation-error"
+            title: Entrada inválida
+            status: 400
+            detail: La solicitud contiene datos inválidos.
+            instance: /api/courses
+            code: VALIDATION_ERROR
+            errors:
+              - { field: cupo, message: El cupo debe ser mayor que cero }
+    InternalError:
+      description: Error inesperado (`INTERNAL_ERROR`).
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+  schemas:
+    RegisterStudentRequest:
+      type: object
+      required: [carne, nombre, correo]
+      properties:
+        carne: { type: string, minLength: 1, maxLength: 20, example: "202400123" }
+        nombre: { type: string, minLength: 1, maxLength: 150, example: Ana López }
+        correo: { type: string, format: email, maxLength: 254, example: ana@example.edu }
+    StudentResponse:
+      type: object
+      required: [id, carne, nombre, correo]
+      properties:
+        id: { type: integer, format: int64, example: 1 }
+        carne: { type: string, example: "202400123" }
+        nombre: { type: string, example: Ana López }
+        correo: { type: string, example: ana@example.edu }
+    RegisterCourseRequest:
+      type: object
+      required: [codigo, nombre, cupo]
+      properties:
+        codigo: { type: string, minLength: 1, maxLength: 20, example: MAT101 }
+        nombre: { type: string, minLength: 1, maxLength: 150, example: Matemática I }
+        cupo: { type: integer, format: int32, minimum: 1, maximum: 100000, example: 30 }
+    CourseResponse:
+      type: object
+      required: [id, codigo, nombre, cupo]
+      properties:
+        id: { type: integer, format: int64, example: 1 }
+        codigo: { type: string, example: MAT101 }
+        nombre: { type: string, example: Matemática I }
+        cupo: { type: integer, format: int32, example: 30 }
+    AssignCourseRequest:
+      type: object
+      required: [courseId]
+      properties:
+        courseId: { type: integer, format: int64, minimum: 1, example: 1 }
+    AssignCourseResponse:
+      type: object
+      required: [enrollmentId, studentId, courseId, enrolledAt]
+      properties:
+        enrollmentId: { type: integer, format: int64, example: 10 }
+        studentId: { type: integer, format: int64, example: 1 }
+        courseId: { type: integer, format: int64, example: 1 }
+        enrolledAt: { type: string, format: date-time, example: "2026-01-15T10:00:00Z" }
+    CourseStudentsResponse:
+      type: object
+      required: [courseCode, courseName, from, to, students]
+      properties:
+        courseCode: { type: string, example: MAT101 }
+        courseName: { type: string, example: Matemática I }
+        from: { type: string, format: date-time, example: "2026-01-01T00:00:00Z" }
+        to: { type: string, format: date-time, example: "2026-12-31T23:59:59Z" }
+        students:
+          type: array
+          items: { $ref: '#/components/schemas/CourseStudentItem' }
+    CourseStudentItem:
+      type: object
+      required: [studentId, carne, nombre, correo, enrolledAt]
+      properties:
+        studentId: { type: integer, format: int64, example: 1 }
+        carne: { type: string, example: "202400123" }
+        nombre: { type: string, example: Ana López }
+        correo: { type: string, example: ana@example.edu }
+        enrolledAt: { type: string, format: date-time, example: "2026-01-15T10:00:00Z" }
+    StudentCoursesResponse:
+      type: object
+      required: [studentId, courses]
+      properties:
+        studentId: { type: integer, format: int64, example: 1 }
+        courses:
+          type: array
+          items: { $ref: '#/components/schemas/CourseResponse' }
+    Problem:
+      type: object
+      description: Problem Details (RFC 9457) con extensiones propias.
+      required: [type, title, status, detail, code]
+      properties:
+        type: { type: string, format: uri, example: "urn:cunoc:problem:not-found" }
+        title: { type: string }
+        status: { type: integer, example: 404 }
+        detail: { type: string }
+        instance: { type: string, example: /api/students/1/courses }
+        code:
+          type: string
+          description: Código estable para clientes.
+          enum:
+            - VALIDATION_ERROR
+            - MALFORMED_REQUEST
+            - INVALID_PARAMETER
+            - MISSING_PARAMETER
+            - INVALID_DATE_RANGE
+            - COURSE_CAPACITY_INVALID
+            - STUDENT_NOT_FOUND
+            - COURSE_NOT_FOUND
+            - STUDENT_CARNE_DUPLICATED
+            - COURSE_CODE_DUPLICATED
+            - COURSE_ALREADY_ASSIGNED
+            - COURSE_FULL
+            - INTERNAL_ERROR
+        errors:
+          type: array
+          description: Solo en `VALIDATION_ERROR`.
+          items:
+            type: object
+            required: [field, message]
+            properties:
+              field: { type: string, example: cupo }
+              message: { type: string, example: El cupo debe ser mayor que cero }
